@@ -1,8 +1,7 @@
-DROP DATABASE IF EXISTS RikkeiClinicDB;
 CREATE DATABASE RikkeiClinicDB;
 USE RikkeiClinicDB;
 
--- PHẦN 1: KHỞI TẠO CẤU TRÚC BẢNG 
+
 
 -- 1. Bảng Bệnh nhân (Patients)
 CREATE TABLE Patients (
@@ -41,7 +40,7 @@ CREATE TABLE Appointments (
     patient_id INT NOT NULL,
     doctor_id INT NOT NULL,
     appointment_date DATETIME NOT NULL,
-    status VARCHAR(20) NOT NULL DEFAULT 'Pending', -- 'Pending', 'Completed', 'Cancelled'
+    status VARCHAR(20) NOT NULL DEFAULT 'Pending',
     FOREIGN KEY (patient_id) REFERENCES Patients(patient_id),
     FOREIGN KEY (doctor_id) REFERENCES Employees(employee_id)
 );
@@ -164,69 +163,39 @@ INSERT INTO Services (service_id, name, price) VALUES
 
 -- Chèn Ví điện tử
 INSERT INTO Wallets (patient_id, balance, status) VALUES
-(1, 500000.00, 'Active'),    -- Test Case 1: Đủ tiền thanh toán
-(2, 50000.00, 'Active'),     -- Test Case 3: Cháy ví (Chỉ có 50k, không đủ khám 200k)
-(3, 1000000.00, 'Inactive'); -- Test Case 2: Nhiều tiền nhưng thẻ bị khóa
+(1, 500000.00, 'Active'),  
+(2, 50000.00, 'Active'),    
+(3, 1000000.00, 'Inactive');
 
+-- Câu lệnh update tái hiện lỗi 
+update Appointments 
+set  Appointments ='2025-01-01 08:00:00'
+where Appointment_id =104;
+-- OLD.appointment_date là giá trị trước khi cập nhật còn NEW.appointment_date là giá trị mới mà người dùng muốn thay đổi.
+-- Trigger hiện tại đang kiểm tra lịch cũ .Nếu lịch cũ 1 thời điểm trong tương lại so với nơ() , điều kiện IF OLD.appointment_date < NOW() sẽ trả về False, dẫn đến việc hệ thống bỏ qua kiểm tra và cho phép ghi đè ngày mới (dù ngày mới đó có nằm ở quá khứ hay không).
 
--- Phần A
+-- Phần B : Sữa chữa mã nguồn 
+DROP TRIGGER IF EXISTS PreventPastAppointments;
+-- Tạo Trigger 
 DELIMITER //
 
-CREATE PROCEDURE PayHospitalFee(IN p_patient_id INT, IN p_amount DECIMAL(18,2))
+CREATE TRIGGER PreventPastAppointments
+BEFORE UPDATE ON Appointments
+FOR EACH ROW
 BEGIN
-    -- Bước 1: Trừ tiền trong ví
-    UPDATE Wallets SET balance = balance - p_amount WHERE patient_id = p_patient_id;
-    
-    -- Giả lập sự cố hệ thống bất ngờ xảy ra tại đây (Cúp điện, rớt mạng...)
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Lỗi: Hệ thống gặp sự cố mạng đột ngột!';
-    
-    -- Bước 2: Giảm trừ công nợ (Lệnh này không kịp chạy)
-    UPDATE Patient_Invoices SET total_due = total_due - p_amount WHERE patient_id = p_patient_id;
+    -- Kiểm tra: Nếu ngày giờ khám MỚI nhỏ hơn thời điểm hiện tại
+    IF NEW.appointment_date < NOW() THEN
+        SIGNAL SQLSTATE '45000' 
+        SET MESSAGE_TEXT = 'Lỗi: Không thể dời lịch khám về một thời điểm trong quá khứ!';
+    END IF;
 END //
 
 DELIMITER ;
 
--- Gọi thủ tục để tái hiện lỗi bất đồng bộ dữ liệu
-CALL PayHospitalFee(1, 500000.00);
+UPDATE Appointments 
+SET appoinmet_date = '2026-12-25 10:30:00'
+where appointment_id =104;
 
--- Kiểm tra lại bảng Wallets và Patient_Invoices để xem số liệu bị sai lệch
-SELECT * FROM Wallets WHERE patient_id = 1;
-SELECT * FROM Patient_Invoices WHERE patient_id = 1;
-
--- Phần B 
--- 1. Xóa thủ tục cũ
-DROP PROCEDURE IF EXISTS PayHospitalFee;
-
--- 2. Viết lại thủ tục mới an toàn với Transaction
-DELIMITER //
-
-CREATE PROCEDURE PayHospitalFee(IN p_patient_id INT, IN p_amount DECIMAL(18,2))
-BEGIN
-    -- Khai báo Handler: Nếu gặp bất kỳ lỗi SQL nào (SQLEXCEPTION), tự động ROLLBACK và báo lỗi
-    DECLARE EXIT HANDLER FOR SQLEXCEPTION
-    BEGIN
-        ROLLBACK;
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Giao dịch thất bại! Hệ thống đã hoàn tác (Rollback) toàn bộ thay đổi.';
-    END;
-
-    -- Bắt đầu một Transaction thống nhất
-    START TRANSACTION;
-
-    -- Bước 1: Trừ tiền trong ví của bệnh nhân
-    UPDATE Wallets 
-    SET balance = balance - p_amount 
-    WHERE patient_id = p_patient_id;
-    
-    -- Giả lập sự cố hệ thống bất ngờ (Nếu dòng này chạy, lỗi sẽ kích hoạt Handler ở trên thực hiện ROLLBACK)
-    -- SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Lỗi: Hệ thống gặp sự cố mạng đột ngột!';
-    
-    -- Bước 2: Giảm trừ công nợ bệnh viện
-    UPDATE Patient_Invoices 
-    SET total_due = total_due - p_amount 
-    WHERE patient_id = p_patient_id;
-
-    -- Nếu tất cả các bước trên đều thành công, lưu lại thay đổi vĩnh viễn
-    COMMIT;
-END //
-
-DELIMITER ;
+-- Test 
+select * from Appointments 
+where appoinment_id =104;
